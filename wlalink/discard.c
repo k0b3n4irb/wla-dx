@@ -148,8 +148,16 @@ int discard_iteration(void) {
   /* loop through computations */
   st = g_stacks_first;
   while (st != NULL) {
-    if (st->section_status != 0)
-      ss = find_section(st->section);
+    if (st->section_status != 0) {
+      /* OpenSNES: a computation of a bank header section: find_section() does not return those
+         (it returned NULL here, and "ss->alive" below read through it). bank header sections are
+         never discarded */
+      ss = g_sec_bankhd_first;
+      while (ss != NULL && ss->id != st->section)
+        ss = ss->next;
+      if (ss == NULL)
+        ss = find_section(st->section);
+    }
     else
       ss = NULL;
 
@@ -164,7 +172,12 @@ int discard_iteration(void) {
 
         if (l != NULL && l->section_struct != NULL) {
           s = l->section_struct;
-          if (st->section_status == OFF)
+          /* OpenSNES: a definition (.DEFINE X label+1) is not part of the bytes of the section it is
+             written in: whoever uses X uses the label, whether that section lives or not. it keeps
+             the label's section the way a definition at file scope does. counted only when the
+             section of the definition was alive, a live user of X got the address of a label whose
+             section had been dropped, silently */
+          if (st->section_status == OFF || st->position == STACK_POSITION_DEFINITION)
             s->referenced++;
           else if (st->section != s->id) {
             if (ss->alive == YES)

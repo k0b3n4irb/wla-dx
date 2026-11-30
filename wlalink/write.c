@@ -2795,6 +2795,30 @@ static void _print_refused_namespace(char *name, char *refused_suffix) {
 }
 
 
+/* OpenSNES: a live reference or calculation must not resolve to a label of a section that -d
+   discarded: that label was never placed, and its address (the section's offset 0 plus the label's)
+   would be written without a word. discard.c keeps alive the section of every label a live user
+   names; this is the net under it. without -d no section is discarded (an APPENDTO source has
+   alive == NO, but its labels belong to the target section by then), so this never fires */
+static int _refuse_discarded_label(struct label *l, int file_id, int file_id_source, int linenumber, char *name, const char *caller) {
+
+  struct section *s;
+
+  if (l == NULL || l->section_status != ON || l->section_struct == NULL || l->section_struct->alive == YES)
+    return SUCCEEDED;
+
+  s = l->section_struct;
+  if (linenumber > 0)
+    print_text(NO, "%s: %s:%d: %s: \"%s\" resolves to the label \"%s\" of section \"%s\" (%s), which the link discarded (-d): its address would be wrong. Please send a bug report.\n",
+               get_file_name(file_id), get_source_file_name(file_id, file_id_source), linenumber, caller, name, l->name, s->name, get_file_name(s->file_id));
+  else
+    print_text(NO, "%s: %s: \"%s\" resolves to the label \"%s\" of section \"%s\" (%s), which the link discarded (-d): its address would be wrong. Please send a bug report.\n",
+               get_file_name(file_id), caller, name, l->name, s->name, get_file_name(s->file_id));
+
+  return FAILED;
+}
+
+
 int fix_references(void) {
 
   struct reference *r;
@@ -2863,6 +2887,8 @@ int fix_references(void) {
                 get_file_name(r->file_id), get_source_file_name(r->file_id, r->file_id_source), r->linenumber, &r->name[1]);
         return FAILED;
       }
+      if (_refuse_discarded_label(l, r->file_id, r->file_id_source, r->linenumber, r->name, "FIX_REFERENCES") == FAILED)
+        return FAILED;
 
       if (get_file(r->file_id)->cpu_65816 == YES)
         i = get_snes_pc_bank(l) >> 16;
@@ -2979,6 +3005,8 @@ int fix_references(void) {
         _print_refused_namespace(r->name, refused_suffix);
         return FAILED;
       }
+      if (_refuse_discarded_label(l, r->file_id, r->file_id_source, r->linenumber, r->name, "FIX_REFERENCES") == FAILED)
+        return FAILED;
 
       g_memory_file_id = r->file_id;
       g_memory_file_id_source = r->file_id_source;
@@ -5714,6 +5742,8 @@ int parse_stack(struct stack *sta) {
         _print_refused_namespace(si->string, refused_suffix);
         return FAILED;
       }
+      if (_refuse_discarded_label(l, sta->file_id, sta->file_id_source, sta->linenumber, si->string, "PARSE_STACK") == FAILED)
+        return FAILED;
 
       /* 65816 cpu bank fix */
       if (sta->type == STACK_TYPE_24BIT && l->status == LABEL_STATUS_LABEL) {
