@@ -56,13 +56,30 @@ int discard_unused_sections(void) {
     while (s != NULL) {
       /* skip .SECTIONs that have been appended to other .SECTIONs */
       if (s->alive == NO && s->appended_to == NO)
-        print_text(NO, "DISCARD: %s: %s: Section \"%s\" was discarded.\n",
-                get_file_name(s->file_id), get_source_file_name(s->file_id, s->file_id_source), s->name);
+        print_text(NO, "DISCARD: %s: %s: Section \"%s\" (%d bytes) was discarded.\n",
+                get_file_name(s->file_id), get_source_file_name(s->file_id, s->file_id_source), s->name, s->size);
       s = s->next;
     }
   }
   
   return SUCCEEDED;
+}
+
+
+/* the label a reference or a calculation keeps alive: "_sizeof_label" (wlalink makes those
+   definitions after the discard, from the label's address) and ":label" (its bank number) keep the
+   section of "label". NULL for a name that keeps nothing: a local label (_name, which another
+   section cannot reach) or an anonymous one */
+static char *_discard_label_name(char *name) {
+
+  if (strncmp(name, "_sizeof_", 8) == 0)
+    name += 8;
+  else if (name[0] == ':')
+    name++;
+  if (name[0] == '_' || name[0] == 0 || is_label_anonymous(name) == YES)
+    return NULL;
+
+  return name;
 }
 
 
@@ -73,12 +90,16 @@ int discard_iteration(void) {
   struct section *s, *ss;
   struct label *l;
   struct stack *st;
+  char *name;
   int i;
   
-  /* check section names for special characters '!', and check if the section is of proper type */
+  /* check section names for special characters '!', and check if the section is of proper type.
+     every status whose address the linker chooses can be discarded; the ones it does not choose
+     (FORCE, OVERWRITE, HEADER, ABSOLUTE, RAM_FORCE) are always kept. SEMISUPERFREE was missing
+     from this list, so such a section was kept whether anything referred to it or not */
   s = g_sec_first;
   while (s != NULL) {
-    if (s->keep == YES || s->name[0] == '!' || !(s->status == SECTION_STATUS_FREE || s->status == SECTION_STATUS_SEMIFREE || s->status == SECTION_STATUS_SEMISUBFREE || s->status == SECTION_STATUS_SUPERFREE || s->status == SECTION_STATUS_RAM_FREE || s->status == SECTION_STATUS_RAM_SEMIFREE || s->status == SECTION_STATUS_RAM_SEMISUBFREE)) {
+    if (s->keep == YES || s->name[0] == '!' || !(s->status == SECTION_STATUS_FREE || s->status == SECTION_STATUS_SEMIFREE || s->status == SECTION_STATUS_SEMISUBFREE || s->status == SECTION_STATUS_SUPERFREE || s->status == SECTION_STATUS_SEMISUPERFREE || s->status == SECTION_STATUS_RAM_FREE || s->status == SECTION_STATUS_RAM_SEMIFREE || s->status == SECTION_STATUS_RAM_SEMISUBFREE)) {
       s->referenced++;
       s->alive = YES;
     }
@@ -88,8 +109,9 @@ int discard_iteration(void) {
   /* loop through references */
   r = g_reference_first;
   while (r != NULL) {
-    /* references to local labels don't count */
-    if (r->name[0] == '_' || is_label_anonymous(r->name) == YES) {
+    /* references to local labels don't count; _sizeof_label and :label count for label */
+    name = _discard_label_name(r->name);
+    if (name == NULL) {
       r = r->next;
       continue;
     }
@@ -99,7 +121,7 @@ int discard_iteration(void) {
     else
       s = NULL;
 
-    find_label(r->name, s, &l);
+    find_label(name, s, &l);
 
     if (l != NULL && l->section_status == ON) {
       s = l->section_struct;
@@ -133,7 +155,10 @@ int discard_iteration(void) {
     i = 0;
     while (i != st->stacksize) {
       if (si->type == STACK_ITEM_TYPE_LABEL && is_label_anonymous(si->string) == NO) {
-        find_label(si->string, ss, &l);
+        name = si->string;
+        if (strncmp(name, "_sizeof_", 8) == 0 && name[8] != '_' && name[8] != 0)
+          name += 8;
+        find_label(name, ss, &l);
 
         if (l != NULL && l->section_struct != NULL) {
           s = l->section_struct;
