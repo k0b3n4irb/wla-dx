@@ -621,6 +621,76 @@ int find_label(char *str, struct section *s, struct label **out) {
 }
 
 
+/* OpenSNES: is "prefix" a namespace this link knows? Either a section was given that namespace
+   (.SECTION ... NAMESPACE, .INCLUDE ... NAMESPACE), or at least one label is named "prefix.something"
+   (an .INCLUDE ... NAMESPACE ... ISOLATED file that defines a label of its own). Only called when a
+   dotted name was not found, which a link that resolves everything never does */
+static int _is_known_namespace(const char *prefix, int prefix_length) {
+
+  struct namespace_def *nspace;
+  struct label *l;
+  char name[MAX_NAME_LENGTH*2+2];
+
+  if (prefix_length <= 0 || prefix_length >= (int)sizeof(name))
+    return NO;
+
+  memcpy(name, prefix, prefix_length);
+  name[prefix_length] = 0;
+
+  if (hashmap_get(g_namespace_map, name, (void*)&nspace) == MAP_OK && nspace != NULL)
+    return YES;
+
+  for (l = g_labels_first; l != NULL; l = l->next) {
+    if (strncmp(l->name, prefix, prefix_length) == 0 && l->name[prefix_length] == '.' && l->name[prefix_length + 1] != 0)
+      return YES;
+  }
+
+  return NO;
+}
+
+
+/* OpenSNES: find_label() plus upstream's namespace fallback (issue #672: a label referenced from an
+   ISOLATED namespaced include reaches the linker as "namespace.label", and when the namespace has no
+   such label the global "label" is meant). Upstream stripped the prefix of ANY dotted name it could
+   not find, so ".dw typo.bar" linked to "bar" without a word. The prefix is now stripped only when it
+   is a namespace the link knows (_is_known_namespace()). Every place that resolves a plain reference
+   or a calculation's label goes through here (write.c and discard.c), so -d keeps the section of a
+   label reached through the fallback.
+
+   When the fallback is refused but the suffix names a label, *refused_suffix (if not NULL) points
+   to the suffix inside "str", so that the caller can say why the reference is unknown */
+int find_label_or_namespace_fallback(char *str, struct section *s, struct label **out, char **refused_suffix) {
+
+  char *dot;
+
+  if (refused_suffix != NULL)
+    *refused_suffix = NULL;
+
+  find_label(str, s, out);
+  if (*out != NULL)
+    return SUCCEEDED;
+
+  dot = strchr(str, '.');
+  if (dot == NULL || dot[1] == 0)
+    return FAILED;
+
+  if (_is_known_namespace(str, (int)(dot - str)) == YES) {
+    find_label(dot + 1, s, out);
+    return (*out != NULL) ? SUCCEEDED : FAILED;
+  }
+
+  if (refused_suffix != NULL) {
+    struct label *l;
+
+    find_label(dot + 1, s, &l);
+    if (l != NULL)
+      *refused_suffix = dot + 1;
+  }
+
+  return FAILED;
+}
+
+
 int add_label(struct label *l) {
 
   l->context[0] = 0;

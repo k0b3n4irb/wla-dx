@@ -2783,11 +2783,24 @@ static int _flip_endianess(int value, int bits) {
 }
 
 
+/* OpenSNES: the line that follows "unknown label" when the label would have been found under the
+   upstream rule, which stripped the prefix of any dotted name */
+static void _print_refused_namespace(char *name, char *refused_suffix) {
+
+  if (refused_suffix == NULL)
+    return;
+
+  print_text(NO, "    \"%.*s\" is not a namespace of this link (no section of that namespace, no label \"%.*s.*\"), so \"%s\" is not read as \"%s\".\n",
+             (int)(refused_suffix - 1 - name), name, (int)(refused_suffix - 1 - name), name, name, refused_suffix);
+}
+
+
 int fix_references(void) {
 
   struct reference *r;
   struct section *s;
   struct label *l, lt;
+  char *refused_suffix = NULL;
   int i, x;
 
   g_section_overwrite = OFF;
@@ -2796,6 +2809,7 @@ int fix_references(void) {
   r = g_reference_first;
   while (r != NULL) {
     s = NULL;
+    refused_suffix = NULL;
 
     x = r->address;
     /* search for the section of the reference and fix the address */
@@ -2954,25 +2968,15 @@ int fix_references(void) {
         l = &lt;
       }
       else {
-        find_label(r->name, s, &l);
-
-        if (l == NULL) {
-          /* didn't find the label, but if it has a namespace, try removing it and try again */
-          i = 0;
-          while (1) {
-            if (r->name[i] == '.' || r->name[i] == 0)
-              break;
-            i++;
-          }
-
-          if (r->name[i] == '.')
-            find_label(&r->name[i + 1], s, &l);
-        }
+        /* OpenSNES: the namespace prefix is stripped only for a namespace the link knows
+           (find_label_or_namespace_fallback(), analyze.c) */
+        find_label_or_namespace_fallback(r->name, s, &l, &refused_suffix);
       }
 
       if (l == NULL || l->status == LABEL_STATUS_SYMBOL || l->status == LABEL_STATUS_BREAKPOINT) {
         print_text(NO, "%s: %s:%d: FIX_REFERENCES: Reference to an unknown label \"%s\".\n",
                 get_file_name(r->file_id), get_source_file_name(r->file_id, r->file_id_source), r->linenumber, r->name);
+        _print_refused_namespace(r->name, refused_suffix);
         return FAILED;
       }
 
@@ -5553,6 +5557,7 @@ int parse_stack(struct stack *sta) {
   struct stack_item *si;
   struct section *s;
   struct label *l, lt;
+  char *refused_suffix = NULL;
   double k_ram, k_rom;
   int g, ed;
 
@@ -5596,6 +5601,7 @@ int parse_stack(struct stack *sta) {
   while (g != sta->stacksize) {
     if (si->type == STACK_ITEM_TYPE_LABEL) {
       l = NULL;
+      refused_suffix = NULL;
 
       /* bank number search */
       if (si->string[0] == ':') {
@@ -5665,21 +5671,9 @@ int parse_stack(struct stack *sta) {
           l = &lt;
         }
         else {
-          find_label(si->string, s, &l);
-
-          if (l == NULL) {
-            int q = 0;
-            
-            /* didn't find the label, but if it has a namespace, try removing it and try again */
-            while (1) {
-              if (si->string[q] == '.' || si->string[q] == 0)
-                break;
-              q++;
-            }
-
-            if (si->string[q] == '.')
-              find_label(&si->string[q + 1], s, &l);
-          }
+          /* OpenSNES: the namespace prefix is stripped only for a namespace the link knows
+             (find_label_or_namespace_fallback(), analyze.c) */
+          find_label_or_namespace_fallback(si->string, s, &l, &refused_suffix);
           
           /* find matches until something else than a label is found */
           while (l != NULL && l->status == LABEL_STATUS_LABEL) {
@@ -5717,6 +5711,7 @@ int parse_stack(struct stack *sta) {
       if (l == NULL) {
         print_text(NO, "%s: %s:%d: PARSE_STACK: Unresolved reference to \"%s\".\n", get_file_name(sta->file_id),
                 get_source_file_name(sta->file_id, sta->file_id_source), sta->linenumber, si->string);
+        _print_refused_namespace(si->string, refused_suffix);
         return FAILED;
       }
 

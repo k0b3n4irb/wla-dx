@@ -121,7 +121,9 @@ int discard_iteration(void) {
     else
       s = NULL;
 
-    find_label(name, s, &l);
+    /* OpenSNES: resolved the way write.c resolves it, namespace fallback included, so that a label
+       reached through "namespace.label" keeps its section alive */
+    find_label_or_namespace_fallback(name, s, &l, NULL);
 
     if (l != NULL && l->section_status == ON) {
       s = l->section_struct;
@@ -158,7 +160,7 @@ int discard_iteration(void) {
         name = si->string;
         if (strncmp(name, "_sizeof_", 8) == 0 && name[8] != '_' && name[8] != 0)
           name += 8;
-        find_label(name, ss, &l);
+        find_label_or_namespace_fallback(name, ss, &l, NULL);
 
         if (l != NULL && l->section_struct != NULL) {
           s = l->section_struct;
